@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { defaultEventKinds } from '../core/event-kinds'
+import { allEventKinds, defaultEventKinds } from '../core/event-kinds'
 import { parseSessionJsonl } from '../core/session-parser'
 import { decodeSessionToken, encodeSessionToken } from '../core/session-token'
-import type { SessionFileResponse, SessionListItem, SessionListResponse } from '../core/types'
+import type { EventKind, SessionFileResponse, SessionListItem, SessionListResponse } from '../core/types'
 import { createSessionCache, sessionCacheKey } from './session-cache'
 import { createSessionViewController, searchHitSpans, type SessionViewController } from './session-view-controller'
 
@@ -120,11 +120,18 @@ describe('Session View controller', () => {
     expect(controller.getSnapshot().selectedEventId).toBe('user-1:user')
   })
 
-  it('starts with the conversation event kinds enabled and system bookkeeping filtered out', async () => {
+  it('starts with only the conversation core kinds enabled (system-prompt, user, assistant)', async () => {
+    const expectedDefaults: EventKind[] = ['system-prompt', 'user', 'assistant']
+    expect([...defaultEventKinds].sort()).toEqual([...expectedDefaults].sort())
+    // 新默认值是 allEventKinds 的真子集，且顺序与 allEventKinds 一致。
+    expect(allEventKinds.filter((kind) => defaultEventKinds.includes(kind))).toEqual(defaultEventKinds)
     const controller = createController(async (token) => payload(token, content('Alpha request')))
 
     expect([...controller.getSnapshot().enabledKinds].sort()).toEqual([...defaultEventKinds].sort())
     expect(controller.getSnapshot().enabledKinds.has('system')).toBe(false)
+    expect(controller.getSnapshot().enabledKinds.has('thinking')).toBe(false)
+    expect(controller.getSnapshot().enabledKinds.has('tool-call')).toBe(false)
+    expect(controller.getSnapshot().enabledKinds.has('tool-result')).toBe(false)
 
     await controller.dispatch({ type: 'open', session: session('alpha') })
 
@@ -233,7 +240,8 @@ describe('Session View controller', () => {
     expect(snapshot.active?.metadata?.modifiedAt).toBe('m2')
     expect(snapshot.selectedLeafId).toBe('assistant-b')
     expect(snapshot.selectedEventId).toBe('missing-system-prompt:user-1')
-    expect(snapshot.enabledKinds.has('thinking')).toBe(false)
+    // thinking 默认隐藏，这里切换为开启后应在刷新后保留。
+    expect(snapshot.enabledKinds.has('thinking')).toBe(true)
     expect(snapshot.restoreIntent?.scrollTop).toBe(420)
     expect(snapshot.restoreIntent?.anchor?.eventId).toBe('assistant-a:assistant:0')
   })
@@ -316,7 +324,8 @@ describe('Session View controller', () => {
     await controller.dispatch({ type: 'select-branch', leafId: 'assistant-a' })
 
     expect(controller.getSnapshot().contextProjection?.messageCount).toBe(2)
-    expect(controller.getSnapshot().enabledKinds.has('thinking')).toBe(false)
+    // thinking 默认隐藏，切换为开启后跨会话切换保留。
+    expect(controller.getSnapshot().enabledKinds.has('thinking')).toBe(true)
   })
 
   it('prefers a runnable subagent Session and records a lightweight return frame', async () => {
@@ -430,7 +439,8 @@ describe('Session View controller', () => {
     expect(snapshot.active?.source).toEqual({ kind: 'server', token: encodeSessionToken(parentPath), modifiedAt: 'parent-v1' })
     expect(snapshot.selectedLeafId).toBe('assistant-a')
     expect(snapshot.selectedEventId).toBe('assistant-a:assistant:0')
-    expect(snapshot.enabledKinds.has('thinking')).toBe(false)
+    // thinking 默认隐藏，切换为开启后从子会话返回保留。
+    expect(snapshot.enabledKinds.has('thinking')).toBe(true)
     expect(snapshot.restoreIntent?.anchor).toEqual({ eventId: 'assistant-a:assistant:0', offset: 16 })
     expect(snapshot.restoreIntent?.scrollTop).toBe(540)
   })
@@ -636,6 +646,12 @@ describe('Session search filter', () => {
   async function openSearchSession(): Promise<SessionViewController<unknown>> {
     const controller = createController(async (token) => payload(token, searchableContent()))
     await controller.dispatch({ type: 'open', session: session('alpha') })
+    // 搜索用例覆盖全部事件类型：开启默认隐藏的工具类型。
+    for (const kind of allEventKinds) {
+      if (!controller.getSnapshot().enabledKinds.has(kind)) {
+        await controller.dispatch({ type: 'toggle-event-kind', kind })
+      }
+    }
     return controller
   }
 

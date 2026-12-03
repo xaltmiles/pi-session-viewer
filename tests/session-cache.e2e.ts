@@ -77,6 +77,9 @@ test('a revisited session is served from the client cache', async ({ page }) => 
 
   await page.goto('/#token=dev-token&cwd=/work/demo')
   await expect(page.getByText('Open session A', { exact: true }).first()).toBeVisible()
+  // 全新 localStorage 默认折叠侧栏：先展开才能点击其他会话。
+  await page.locator('.sidebar-toggle-button').click()
+  await expect(page.locator('.sidebar-layer')).toBeVisible()
   expect(requests).toEqual(['alpha'])
 
   const parses = () => page.evaluate(() => performance.getEntriesByName('pi-session-viewer:parse-session').length)

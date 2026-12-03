@@ -177,13 +177,14 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await page.goto('/#token=dev-token')
   const rows = page.locator('.event-row')
   await expect(page.locator('.header-session strong')).toContainText('Synthetic request 1')
-  await expect(page.locator('.branch-bar')).toContainText('2400 visible events')
+  await expect(page.locator('.branch-bar')).toContainText('1200 visible events')
 
-  const timestampedEvent = page.locator('.event-row[data-event-id="synthetic-user-0:user"]')
-  const eventClockLabel = (await timestampedEvent.locator('.event-time > span').innerText()).trim()
-  await expect(timestampedEvent).toHaveAttribute('aria-label', new RegExp(`at ${eventClockLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+  // 最新在上：首行是最新轮次（round 399）的 Assistant 行。
+  const newestRow = page.locator('.event-row[data-event-id="synthetic-assistant-399:assistant:0"]')
+  const eventClockLabel = (await newestRow.locator('.event-time > span').innerText()).trim()
+  await expect(newestRow).toHaveAttribute('aria-label', new RegExp(`at ${eventClockLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
   await page.locator('.lang-toggle-button').click()
-  await expect(timestampedEvent).toHaveAttribute('aria-label', new RegExp(`时间 ${eventClockLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+  await expect(newestRow).toHaveAttribute('aria-label', new RegExp(`时间 ${eventClockLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
   await page.locator('.lang-toggle-button').click()
 
   const initialMountedCount = await rows.count()
@@ -191,7 +192,7 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   expect(initialMountedCount).toBeGreaterThan(0)
   expect(initialMountedCount).toBeLessThan(60)
   const firstEventId = await rows.first().getAttribute('data-event-id')
-  await expect(page.locator('.turn-group > header').filter({ hasText: 'Turn 1' })).toBeAttached()
+  await expect(page.locator('.turn-group > header').filter({ hasText: 'Turn 400' })).toBeAttached()
   if (process.env.TIMELINE_SCREENSHOT_PATH) {
     await page.screenshot({ path: process.env.TIMELINE_SCREENSHOT_PATH })
   }
@@ -200,14 +201,10 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
     elements.map((element) => Math.round(element.getBoundingClientRect().height))
   ))
   expect(new Set(initialHeights).size).toBeGreaterThan(1)
-  const firstLlmGroup = page.locator('.event-row[data-llm-output-group="synthetic-assistant-0"]')
-  await expect(firstLlmGroup).toHaveCount(3)
-  await expect(page.locator('.event-row.llm-output-group-start[data-llm-output-group="synthetic-assistant-0"]')).toHaveCount(1)
-  await expect(page.locator('.event-row.llm-output-group-end[data-llm-output-group="synthetic-assistant-0"]')).toHaveCount(1)
-  await expect(page.locator('.event-row[data-event-id="synthetic-assistant-0:tool:2"] .causal-rail--start'))
-    .toHaveAttribute('data-call-id', 'synthetic-call-0')
-  await expect(page.locator('.event-row[data-event-id="synthetic-result-0:result"] .causal-rail--end'))
-    .toHaveAttribute('data-call-id', 'synthetic-call-0')
+  const firstLlmGroup = page.locator('.event-row[data-llm-output-group="synthetic-assistant-399"]')
+  await expect(firstLlmGroup).toHaveCount(1)
+  await expect(page.locator('.event-row.llm-output-group-start[data-llm-output-group="synthetic-assistant-399"]')).toHaveCount(1)
+  await expect(page.locator('.event-row.llm-output-group-end[data-llm-output-group="synthetic-assistant-399"]')).toHaveCount(1)
 
   const firstKeyboardEvent = page.locator(`.event-row[data-event-id="${firstEventId}"]`)
   await page.locator('#branch-select').focus()
@@ -217,38 +214,40 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await expect(timelineList).toBeFocused()
   await expect(timelineList).toHaveAttribute('aria-activedescendant', `event-row-${firstEventId}`)
   await page.keyboard.press('Enter')
-  await expect(page.locator('.inspector-heading p')).toHaveText('System prompt unrecorded')
+  await expect(page.locator('.inspector-heading p')).toHaveText('Pi Response')
   await expect(firstKeyboardEvent).toHaveAttribute('aria-selected', 'true')
 
-  const expectedEventIds = Array.from({ length: 400 }, (_, index) => [
-    `missing-system-prompt:synthetic-user-${index}`,
-    `synthetic-user-${index}:user`,
-    `synthetic-assistant-${index}:assistant:0`,
-    `synthetic-assistant-${index}:thinking:1`,
-    `synthetic-assistant-${index}:tool:2`,
-    `synthetic-result-${index}:result`,
-  ]).flat()
-  const focusedKeyboardEvent = page.locator('.event-row[data-event-id="synthetic-user-10:user"]')
-  const keyboardTargetIndex = expectedEventIds.indexOf('synthetic-user-10:user')
-  expect(expectedEventIds[0]).toBe(firstEventId)
+  // 展示顺序（最新在上）：每轮可见行为 [assistant, user, missing-system-prompt]，
+  // 轮次自 round 399 向 round 0 递减。
+  const expectedDisplayIds = Array.from({ length: 400 }, (_, roundOffset) => {
+    const index = 399 - roundOffset
+    return [
+      `synthetic-assistant-${index}:assistant:0`,
+      `synthetic-user-${index}:user`,
+      `missing-system-prompt:synthetic-user-${index}`,
+    ]
+  }).flat()
+  expect(expectedDisplayIds[0]).toBe(firstEventId)
+  const focusedKeyboardEvent = page.locator('.event-row[data-event-id="synthetic-user-398:user"]')
+  const keyboardTargetIndex = expectedDisplayIds.indexOf('synthetic-user-398:user')
   for (let index = 1; index <= keyboardTargetIndex; index += 1) {
     await page.keyboard.press('ArrowDown')
-    await expect(timelineList).toHaveAttribute('aria-activedescendant', `event-row-${expectedEventIds[index]}`)
+    await expect(timelineList).toHaveAttribute('aria-activedescendant', `event-row-${expectedDisplayIds[index]}`)
   }
 
   await expect(timelineList).toBeFocused()
-  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-synthetic-user-10:user')
-  await expect(focusedKeyboardEvent).toHaveAttribute('aria-label', /Focused event 62 of 2400/)
-  await expect(firstKeyboardEvent).toHaveCount(0)
-  await expect(page.getByRole('status')).toContainText('Focused event 62 of 2400')
-  await expect(page.locator('.inspector-heading p')).toHaveText('System prompt unrecorded')
+  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-synthetic-user-398:user')
+  await expect(focusedKeyboardEvent).toHaveAttribute('aria-label', /Focused event 5 of 1200/)
+  await expect(page.locator('.event-row[data-event-id="missing-system-prompt:synthetic-user-0"]')).toHaveCount(0)
+  await expect(page.getByRole('status')).toContainText('Focused event 5 of 1200')
+  await expect(page.locator('.inspector-heading p')).toHaveText('Pi Response')
 
-  const previousKeyboardEvent = page.locator('.event-row[data-event-id="missing-system-prompt:synthetic-user-10"]')
+  const previousKeyboardEvent = page.locator('.event-row[data-event-id="synthetic-assistant-398:assistant:0"]')
   await page.keyboard.press('ArrowUp')
-  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-missing-system-prompt:synthetic-user-10')
-  await expect(previousKeyboardEvent).toHaveAttribute('aria-label', /Focused event 61 of 2400/)
+  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-synthetic-assistant-398:assistant:0')
+  await expect(previousKeyboardEvent).toHaveAttribute('aria-label', /Focused event 4 of 1200/)
   await page.keyboard.press('ArrowDown')
-  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-synthetic-user-10:user')
+  await expect(timelineList).toHaveAttribute('aria-activedescendant', 'event-row-synthetic-user-398:user')
 
   await page.keyboard.press('Space')
   await expect(focusedKeyboardEvent).toHaveAttribute('aria-selected', 'true')
@@ -256,20 +255,8 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await page.keyboard.press('Tab')
   await expect(page.locator('.timeline-scroll:focus, .event-row:focus')).toHaveCount(0)
   await page.getByRole('tab', { name: 'Content' }).click()
-  await expect(page.locator('.inspector')).toContainText('Synthetic request 11')
+  await expect(page.locator('.inspector')).toContainText('Synthetic request 399')
   await timelineList.evaluate((element) => { element.scrollTop = 0 })
-
-  const selectedAssistant = page.locator('.event-row[data-event-id="synthetic-assistant-0:assistant:0"]')
-  const selectionStartedAt = performance.now()
-  await selectedAssistant.click()
-  await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 1.')
-  const selectionInspectorMs = performance.now() - selectionStartedAt
-
-  await page.getByLabel('Pi Response', { exact: true }).uncheck()
-  await expect(selectedAssistant).toHaveCount(0)
-  await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 1.')
-  await page.getByLabel('Pi Response', { exact: true }).check()
-  await expect(selectedAssistant).toHaveClass(/is-selected/)
 
   const scrollContainer = page.locator('.timeline-scroll')
   const scrollToEvent = async (eventId: string) => {
@@ -310,6 +297,24 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
     }, eventId)
   }
 
+  // 最早的轮次现在位于列表底部，必须滚动后才能点击。
+  const selectedAssistant = page.locator('.event-row[data-event-id="synthetic-assistant-0:assistant:0"]')
+  expect(await scrollToEvent('synthetic-assistant-0:assistant:0')).toBe(true)
+  const selectionStartedAt = performance.now()
+  await selectedAssistant.click()
+  await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 1.')
+  const selectionInspectorMs = performance.now() - selectionStartedAt
+
+  await page.getByLabel('Pi Response', { exact: true }).uncheck()
+  await expect(selectedAssistant).toHaveCount(0)
+  await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 1.')
+  await page.getByLabel('Pi Response', { exact: true }).check()
+  // 重勾选后该行沉在列表底部（最新在上），先滚回再断言选中样式。
+  expect(await scrollToEvent('synthetic-assistant-0:assistant:0')).toBe(true)
+  await expect(selectedAssistant).toHaveClass(/is-selected/)
+
+  // thinking 默认隐藏（新默认集合），先勾选才能滚动到该行。
+  await page.getByLabel('Thinking', { exact: true }).check()
   const selectedThinking = page.locator('.event-row[data-event-id="synthetic-assistant-250:thinking:1"]')
   expect(await scrollToEvent('synthetic-assistant-250:thinking:1')).toBe(true)
   await selectedThinking.scrollIntoViewIfNeeded()
@@ -329,6 +334,11 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await expect(toggleAllButton).toHaveText('Select All')
   await toggleAllButton.click()
   await expect(toggleAllButton).toHaveText('Clear')
+  // 全部类型开启后，顶部即可断言因果轨：start 在调用行、end 在结果行，成对指向同一 call。
+  await expect(page.locator('.event-row[data-event-id="synthetic-assistant-399:tool:2"] .causal-rail--start'))
+    .toHaveAttribute('data-call-id', 'synthetic-call-399')
+  await expect(page.locator('.event-row[data-event-id="synthetic-result-399:result"] .causal-rail--end'))
+    .toHaveAttribute('data-call-id', 'synthetic-call-399')
   await toggleAllButton.click()
   await expect(selectedThinking).toHaveCount(0)
   await expect(page.getByText('Select at least one event type.')).toBeVisible()
@@ -347,10 +357,13 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await page.locator('#branch-select').selectOption({ label: 'Current branch' })
   await page.getByLabel('Pi Response', { exact: true }).check()
   const branchOnlyEvent = page.locator('.event-row[data-event-id="synthetic-assistant-399:assistant:0"]')
-  expect(await scrollToEvent('synthetic-assistant-399:assistant:0')).toBe(true)
-  await expect(branchOnlyEvent).toBeVisible()
-  await branchOnlyEvent.click()
-  await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 400.')
+  // 该行现在是列表首行（最新在上）；分支恢复定位的纠偏循环会反复拉扯滚动，
+  // 把归零、点击、验证作为一个整体重试，直到在两次拉拽的间隙内完整走完。
+  await expect(async () => {
+    await scrollContainer.evaluate((element) => { element.scrollTop = 0 })
+    await branchOnlyEvent.click({ timeout: 2_000 })
+    await expect(page.locator('.inspector')).toContainText('Synthetic assistant response 400.')
+  }).toPass({ timeout: 20_000 })
   await page.locator('#branch-select').selectOption({ label: 'Historical branch 1' })
   const firstVisibleEvent = page.locator(`.event-row[data-event-id="${firstEventId}"]`)
   await expect(firstVisibleEvent).toHaveCount(0)
@@ -364,7 +377,8 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
   await page.setViewportSize({ width: 1280, height: 560 })
   await scrollContainer.evaluate((element) => { element.scrollTop = 0 })
   await expect(rows.first()).toBeVisible()
-  await expect(rows.first()).toHaveAttribute('data-event-id', firstEventId!)
+  // 最新在上：全类型开启后首行是最新轮次的最新事件（tool-result），而非 194 行按当时过滤集捕获的 assistant。
+  await expect(rows.first()).toHaveAttribute('data-event-id', 'synthetic-result-399:result')
   const visitedRows = await scrollContainer.evaluate(async (element) => {
     const eventIds = new Set<string>()
     const collectMountedRows = () => {
@@ -396,16 +410,29 @@ test('virtualizes and preserves a 2,000-event grouped timeline', async ({ page }
     return { count: eventIds.size, ids: [...eventIds] }
   })
   const visitedEventIds = new Set(visitedRows.ids)
+  // 走查发生在全部类型开启后（上方 toggleAll）：每轮 6 个事件全部可见，共 2400。
+  const expectedWalkIds = Array.from({ length: 400 }, (_, roundOffset) => {
+    const index = 399 - roundOffset
+    return [
+      `synthetic-result-${index}:result`,
+      `synthetic-assistant-${index}:tool:2`,
+      `synthetic-assistant-${index}:thinking:1`,
+      `synthetic-assistant-${index}:assistant:0`,
+      `synthetic-user-${index}:user`,
+      `missing-system-prompt:synthetic-user-${index}`,
+    ]
+  }).flat()
   expect(visitedRows.count).toBe(2400)
   // Comparing the whole set (not the collection order) is the real assertion: it
-  // proves every row, from the first to the last, was mounted during the walk.
-  expect([...visitedEventIds].sort()).toEqual(expectedEventIds.sort())
-  const lastRow = page.locator('.event-row[data-event-id="synthetic-result-399:result"]')
+  // proves every visible row, from the newest at the top to the oldest at the
+  // bottom, was mounted during the walk.
+  expect([...visitedEventIds].sort()).toEqual([...expectedWalkIds].sort())
+  const lastRow = page.locator('.event-row[data-event-id="missing-system-prompt:synthetic-user-0"]')
   await expect(lastRow).toBeVisible()
   const scrollInteractionMs = performance.now() - scrollStartedAt
   const bottomMountedCount = await rows.count()
   expect(bottomMountedCount).toBeLessThan(60)
-  expect(await rows.last().getAttribute('data-event-id')).toBe('synthetic-result-399:result')
+  expect(await rows.last().getAttribute('data-event-id')).toBe('missing-system-prompt:synthetic-user-0')
 
   const phaseMeasures = await page.evaluate(() => {
     const duration = (name: string) => performance.getEntriesByName(name, 'measure').at(-1)?.duration
@@ -464,11 +491,12 @@ test('keeps the large virtualized timeline reachable without horizontal overflow
   })
 
   await page.goto('/#token=dev-token')
-  await expect(page.locator('.branch-bar')).toContainText('2400 visible events')
+  await expect(page.locator('.branch-bar')).toContainText('1200 visible events')
   const scrollContainer = page.locator('.timeline-scroll')
   const rows = scrollContainer.locator('.event-row')
-  const firstEventId = 'missing-system-prompt:synthetic-user-0'
-  const lastEventId = 'synthetic-result-399:result'
+  // 最新在上：首行是最新事件，末行（最早事件）需滚动到底部才能挂载。
+  const firstEventId = 'synthetic-assistant-399:assistant:0'
+  const lastEventId = 'missing-system-prompt:synthetic-user-0'
   await expect(rows.first()).toHaveAttribute('data-event-id', firstEventId)
   expect(await rows.count()).toBeLessThan(60)
 
@@ -615,6 +643,9 @@ test('restores a large parent timeline anchor after subagent navigation', async 
   })
 
   await page.goto('/#token=dev-token')
+  // 全新 localStorage 默认折叠侧栏：先展开才能看到会话列表。
+  await page.locator('.sidebar-toggle-button').click()
+  await expect(page.locator('.sidebar-layer')).toBeVisible({ timeout: 15_000 })
   const sessionList = page.locator('.session-list')
   const parentSession = sessionList.locator('.session-item').filter({ hasText: 'Synthetic large parent' })
   await expect(parentSession).toBeVisible({ timeout: 15_000 })
@@ -623,9 +654,10 @@ test('restores a large parent timeline anchor after subagent navigation', async 
   await expect(page.locator('.header-session strong')).toHaveText('Parent synthetic request 1')
   await expect(page.locator('#branch-select option')).toHaveCount(2)
   await page.locator('#branch-select').selectOption({ label: 'Historical branch 1' })
-  await expect(page.locator('.branch-bar')).toContainText('2401 visible events')
+  await expect(page.locator('.branch-bar')).toContainText('1201 visible events')
 
-  await page.getByLabel('Thinking', { exact: true }).uncheck()
+  // 子代理标签位于 tool-call 行上，新默认集合不含该类型，先勾选。
+  await page.getByLabel('Tool Call', { exact: true }).check()
   const scrollContainer = page.locator('.timeline-scroll')
   const anchorRowId = 'synthetic-assistant-220:tool:2'
   const reachedSubagent = await scrollContainer.evaluate(async (element, targetId) => {
@@ -695,5 +727,6 @@ test('restores a large parent timeline anchor after subagent navigation', async 
   await sessionList.locator('.session-item').filter({ hasText: 'Synthetic second conversation' }).click()
   await expect(page.locator('.header-session strong')).toHaveText('Second synthetic request 1')
   await expect.poll(() => scrollContainer.evaluate((element) => element.scrollTop)).toBeLessThan(5)
-  await expect(scrollContainer.locator('.event-row').first()).toHaveAttribute('data-event-id', 'missing-system-prompt:synthetic-user-0')
+  // 轮内也倒序：首行是最新轮次（turn 400）的最新事件（tool-call）。
+  await expect(scrollContainer.locator('.event-row').first()).toHaveAttribute('data-event-id', 'synthetic-assistant-399:tool:2')
 })

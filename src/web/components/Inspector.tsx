@@ -11,7 +11,9 @@ import {
   LocateFixed,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
 import { formatClock, formatDateTime, formatDuration } from '../../core/format'
 import type { CapturedToolDefinition, SystemPromptComposition, TimelineEvent } from '../../core/types'
 import { parseSystemPromptSections } from '../../core/prompt-sections'
@@ -258,6 +260,14 @@ function EventOverview({ event }: { event: TimelineEvent }) {
 }
 
 /**
+ * 会话文件内容不可信：markdown 先经 marked 解析，再经 DOMPurify 白名单净化后才可插入 DOM；
+ * 绝不把原始 HTML 直接交给 dangerouslySetInnerHTML。同步解析（async: false）保证返回字符串。
+ */
+function renderMarkdownHtml(content: string): string {
+  return DOMPurify.sanitize(marked.parse(content, { async: false }))
+}
+
+/**
  * Splits plain text around case-insensitive matches, wrapping each one in
  * `<mark class="sv-search-hit">`. Produces React nodes only — never HTML —
  * so this stays confined to plain-text rendering paths (no markdown / tool-code).
@@ -278,10 +288,22 @@ function highlightPlainText(text: string, query: string | undefined): ReactNode 
   return nodes
 }
 
-function EventContentView({ event, searchQuery, onJumpToEntry }: { event: TimelineEvent; searchQuery?: string; onJumpToEntry?: (entryId: string) => void }) {
+function EventContentView({ event, searchQuery, renderMarkdown, onToggleRenderMarkdown, onJumpToEntry }: {
+  event: TimelineEvent
+  searchQuery?: string
+  renderMarkdown: boolean
+  onToggleRenderMarkdown: (next: boolean) => void
+  onJumpToEntry?: (entryId: string) => void
+}) {
   const { t } = useI18n()
   const content = event.content ?? ''
   const totalChars = content.length
+  // markdown 路径不做搜索高亮：净化后的 HTML 与 <mark> 偏移混用会互相破坏，
+  // 需要看命中位置时关闭渲染即可回到带高亮的纯文本。
+  const markdownHtml = useMemo(
+    () => (renderMarkdown && content ? renderMarkdownHtml(content) : ''),
+    [renderMarkdown, content],
+  )
 
   return (
     <div className="content-view">
@@ -304,13 +326,27 @@ function EventContentView({ event, searchQuery, onJumpToEntry }: { event: Timeli
             onJump={onJumpToEntry}
           />
         )}
-        <CopyButton text={content} />
+        <span className="content-header-actions">
+          <label className="markdown-toggle">
+            <input
+              type="checkbox"
+              checked={renderMarkdown}
+              onChange={(checkboxEvent) => onToggleRenderMarkdown(checkboxEvent.target.checked)}
+            />
+            <span>{t.inspector.views.renderMarkdown}</span>
+          </label>
+          <CopyButton text={content} />
+        </span>
       </div>
 
       <div
         className={`content-body-wrap event--${event.kind}${event.isError ? ' is-error' : ''}`}
       >
-        <pre>{content ? highlightPlainText(content, searchQuery) : t.inspector.views.noContent}</pre>
+        {markdownHtml ? (
+          <div className="markdown-render" dangerouslySetInnerHTML={{ __html: markdownHtml }} />
+        ) : (
+          <pre>{content ? highlightPlainText(content, searchQuery) : t.inspector.views.noContent}</pre>
+        )}
       </div>
     </div>
   )
@@ -341,6 +377,8 @@ function EventRawView({ event, searchQuery }: { event: TimelineEvent; searchQuer
 export function Inspector({ event, previousPrompt, searchQuery, mobileOpen, compactScreen, onClose, onJumpToEvent, onJumpToEntry }: InspectorProps) {
   const { t, localizeTitle } = useI18n()
   const [tab, setTab] = useState<InspectorTab>('content')
+  // Inspector 级状态：切换事件后保持，无需 localStorage。
+  const [renderMarkdown, setRenderMarkdown] = useState(true)
   const tabListRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -448,7 +486,13 @@ export function Inspector({ event, previousPrompt, searchQuery, mobileOpen, comp
             ) : isToolDef ? (
               <ToolDefinitionsView tools={tools} />
             ) : (
-              <EventContentView event={event} searchQuery={searchQuery} onJumpToEntry={onJumpToEntry} />
+              <EventContentView
+                event={event}
+                searchQuery={searchQuery}
+                renderMarkdown={renderMarkdown}
+                onToggleRenderMarkdown={setRenderMarkdown}
+                onJumpToEntry={onJumpToEntry}
+              />
             )}
           </div>
         </>

@@ -46,6 +46,8 @@ export const zhCN: Translations = {
     layoutEqual: '等分',
     layoutDefaultTitle: '布局：默认窗格宽度',
     layoutEqualTitle: '布局：等分窗格宽度',
+    collapseSidebar: '折叠会话列表',
+    expandSidebar: '展开会话列表',
     sidebarDividerLabel: '调整会话列表宽度：拖动分隔条，或用左右方向键调节；双击恢复默认。',
     inspectorDividerLabel: '调整详情面板宽度：拖动分隔条，或用左右方向键调节；双击恢复默认。',
   },
@@ -76,8 +78,6 @@ export const zhCN: Translations = {
   timeline: {
     ariaLabel: '会话时间轴',
     filterLabel: '显示事件',
-    moreFilters: '显示后续事件类型',
-    previousFilters: '显示前面的事件类型',
     selectAllTitle: '全选所有事件类型',
     deselectAllTitle: '取消全选所有事件类型',
     selectAll: '全\u3000选',
@@ -199,6 +199,7 @@ export const zhCN: Translations = {
     views: {
       noContent: '此事件没有文本内容。',
       noRaw: '无原始数据',
+      renderMarkdown: '渲染 Markdown',
     },
     toolProvenance: {
       builtin: '原生内置',

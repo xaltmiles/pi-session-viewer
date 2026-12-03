@@ -192,6 +192,11 @@ input:focus-visible,
 
 .mobile-only { display: none; }
 
+/* 桌面端专用控件（侧栏折叠开关）：紧凑屏隐藏。 */
+@media (max-width: 1024px) {
+  .desktop-only { display: none; }
+}
+
 .workspace {
   --pane-divider-w: 6px;
   min-height: 0;
@@ -199,6 +204,8 @@ input:focus-visible,
   display: grid;
   grid-template-columns: 240px var(--pane-divider-w) minmax(480px, 1fr) var(--pane-divider-w) 384px;
 }
+/* 桌面端折叠侧栏：侧栏与其分隔条轨道移除，时间轴与详情面板均分剩余宽度。 */
+.workspace.is-sidebar-collapsed { grid-template-columns: minmax(480px, 1fr) var(--pane-divider-w) minmax(280px, 1fr); }
 .sidebar-layer { min-width: 0; min-height: 0; }
 
 .pane-divider {
@@ -399,11 +406,8 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.2; }
 .timeline-panel { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .filter-bar { min-height: 36px; flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 3px 12px; border-bottom: 1px solid var(--line-soft); }
 .filter-label { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
-.filter-scroller { min-width: 0; flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; padding: 2px 0; scrollbar-width: thin; }
-.filter-scroller:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.filter-scroll-step { flex: 0 0 28px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 5px; color: var(--blue); background: var(--paper); cursor: pointer; }
-.filter-scroll-step:hover { border-color: #9db4bc; background: var(--blue-soft); }
-.filter-options { display: flex; width: max-content; align-items: center; gap: 13px; }
+/* 事件类型芯片多行折行展示，不出现横向滚动。 */
+.filter-options { min-width: 0; flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 13px; padding: 2px 0; }
 .filter-options label { display: flex; align-items: center; gap: 5px; color: #53605c; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .filter-options input { width: 14px; height: 14px; margin: 0; accent-color: var(--filter-color); }
 .filter-kind-icon { flex: 0 0 auto; color: var(--filter-color); }
@@ -523,11 +527,12 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.2; }
 .is-selected .track-dot { background: #eff4f4; }
 .causal-rail { position: absolute; z-index: 1; left: var(--lane-x); width: 2px; color: #b5a28c; border-left: 2px solid currentColor; }
 .causal-rail::after { content: ''; position: absolute; right: 0; display: none; width: calc(var(--lane-x) - 29px); }
+/* 时间轴以最新在上展示：因果轨起止几何相对时间方向上下镜像。 */
 .causal-rail--pass { top: -1px; bottom: -1px; }
-.causal-rail--start { top: 26px; bottom: -1px; border-radius: 4px 0 0; }
-.causal-rail--start::after { top: 0; display: block; border-top: 2px solid currentColor; }
-.causal-rail--end { top: -1px; height: 28px; border-radius: 0 0 0 4px; }
-.causal-rail--end::after { bottom: 0; display: block; border-bottom: 2px solid currentColor; }
+.causal-rail--start { top: -1px; height: 28px; border-radius: 0 0 0 4px; }
+.causal-rail--start::after { bottom: 0; display: block; border-bottom: 2px solid currentColor; }
+.causal-rail--end { top: 26px; bottom: -1px; border-radius: 4px 0 0; }
+.causal-rail--end::after { top: 0; display: block; border-top: 2px solid currentColor; }
 .causal-rail.is-highlighted { z-index: 3; color: #8c5812; }
 .causal-rail.is-muted { opacity: .2; }
 .event-copy { min-width: 0; padding: 12px 4px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -697,6 +702,48 @@ mark.sv-search-hit { padding: 0 1px; border-radius: 2px; background: #f6dfae; co
 /* Content toolbar */
 .content-header-toolbar { position: sticky; top: 0; z-index: 5; height: 36px; min-height: 36px; flex: 0 0 36px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); background: #f8faf9; }
 .content-header-tokens { font-size: 11px; color: var(--muted); }
+.content-header-actions { display: flex; align-items: center; gap: 8px; }
+
+/* Markdown 渲染开关（详情内容页）。markdown 路径刻意不注入 <mark>：
+   搜索高亮仅存在于纯文本 <pre> 路径（见 GLOSSARY 的“消息搜索”）。 */
+.markdown-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.3; color: var(--muted); cursor: pointer; user-select: none; }
+.markdown-toggle input { margin: 0; accent-color: var(--blue); cursor: pointer; }
+.markdown-render {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px 24px 16px;
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  background: #fff;
+  border-left: 3px solid var(--muted);
+  min-height: 40px;
+}
+.markdown-render > :first-child { margin-top: 0; }
+.markdown-render > :last-child { margin-bottom: 0; }
+.markdown-render p, .markdown-render ul, .markdown-render ol, .markdown-render blockquote, .markdown-render pre, .markdown-render table { margin: 0.6em 0; }
+.markdown-render h1, .markdown-render h2, .markdown-render h3, .markdown-render h4, .markdown-render h5, .markdown-render h6 { margin: 1em 0 0.4em; line-height: 1.3; }
+.markdown-render h1, .markdown-render h2 { padding-bottom: 2px; border-bottom: 1px solid var(--line); }
+.markdown-render ul, .markdown-render ol { padding-left: 1.5em; }
+.markdown-render li { margin: 0.15em 0; }
+.markdown-render code { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; background: #eef2f0; border-radius: 3px; padding: 1px 4px; }
+.markdown-render pre { padding: 8px 10px; background: #f4f6f7; border-left: 3px solid #485c66; overflow-x: auto; }
+.markdown-render pre code { background: none; padding: 0; font-size: 12px; }
+.markdown-render blockquote { padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.markdown-render a { color: var(--blue); }
+.markdown-render hr { border: none; border-top: 1px solid var(--line); }
+.markdown-render table { border-collapse: collapse; }
+.markdown-render th, .markdown-render td { border: 1px solid var(--line); padding: 2px 8px; }
+.markdown-render img { max-width: 100%; }
+.content-body-wrap.event--user > .markdown-render { background: #f4f6f7; border-left-color: #485c66; }
+.content-body-wrap.event--system-prompt > .markdown-render { background: #fdf6f9; border-left-color: #8a4f68; }
+.content-body-wrap.event--system > .markdown-render { background: #f5f7f6; border-left-color: #66716d; }
+.content-body-wrap.event--assistant > .markdown-render { background: #f2f7f9; border-left-color: #246b83; }
+.content-body-wrap.event--thinking > .markdown-render { background: #faf8fd; border-left-color: #765a9a; }
+.content-body-wrap.event--tool-call > .markdown-render { background: #fcf9f3; border-left-color: #a66a18; }
+.content-body-wrap.event--tool-result > .markdown-render { background: #f3f8f5; border-left-color: #2f7d57; }
+.content-body-wrap.event--tool-result.is-error > .markdown-render { background: #fcf5f5; border-left-color: #b24b4b; }
 
 /* Inspector action buttons */
 .inspector-action-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; font-size: 12px; line-height: 1.3; color: var(--muted); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; transition: color 120ms ease, border-color 120ms ease, background 120ms ease; }

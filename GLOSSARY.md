@@ -18,11 +18,17 @@
 
 **可见事件（Visible Event）**：属于当前分支且通过事件类型过滤的事件。是否可见不决定 Inspector 是否选中该事件。
 
+**时间轴顺序（Timeline Order）**：时间轴按最新在上展示，轮次与轮内事件均按时间倒序渲染（最新优先的日志视图）。初始视口、保存的恢复位置、跳转滚动、键盘焦点与打开子代理的自动滚动全部基于倒序后的展示顺序；搜索与事件类型过滤不改变该顺序。展示入口为 `Timeline.tsx` 的 `displayTurns`。
+
+**默认事件类型（Default Event Kinds）**：全新打开查看器时仅勾选 `system-prompt`、`user`、`assistant`（`defaultEventKinds`）；Thinking、工具定义、工具调用/结果与系统簿记默认隐藏，可手动勾选或经跳转自动开启（`ensure-event-kind`）。
+
 **选中事件（Selected Event）**：Inspector 当前展示详情的事件。过滤器隐藏对应时间轴行时仍可保持选中；主动跳转可恢复该类型的可见性。
 
-**焦点事件（Focused Event）**：键盘导航当前定位的可见事件。移动焦点不会自动改变选中事件。
+**焦点事件（Focused Event）**：键盘导航当前定位的可见事件。上下方向键按时间轴展示顺序移动（自上而下为更旧的事件）；移动焦点不会自动改变选中事件。
 
 **消息搜索（Message Search）**：时间轴工具栏中的实时过滤（`searchQuery`）。查询去除首尾空白后不足 3 个字符时，过滤与高亮完全关闭；达到 3 个字符时，仅保留可搜索文本命中查询的事件，顺序不变。可搜索文本为事件内容视图实际渲染的文本（用户/Assistant/Thinking 文本、工具调用的名称与序列化输入、工具结果、系统/错误文本），按事件对象缓存以保持输入流畅。工具栏计数匹配的事件数；每行徽标与详情高亮仅统计内容文本中的出现（`searchMatchCounts`），仅工具名命中的事件计入事件数但不产生高亮或徽标。详情面板仅在纯文本路径（内容视图与原始数据视图）用 `<mark class="sv-search-hit">` 标注命中，与计数共用同一个 lowercased-indexOf 匹配原语，绝不向 markdown / 工具代码渲染路径注入 HTML；恢复或跳转的目标事件被搜索隐藏时，自动清除搜索词再滚动。
+
+**Markdown 渲染开关（Markdown Render Toggle）**：详情内容标签页默认将事件文本经 marked 解析、DOMPurify 白名单净化后渲染为 markdown，绝不插入未净化的 HTML。开关是 Inspector 级状态，切换选中事件时保持；关闭后回到纯文本 `<pre>` 渲染并恢复搜索高亮。markdown 渲染路径不注入 `<mark>`，工具定义视图与原始数据视图不受影响。
 
 **会话视图（Session View）**：指定分支上的时间轴、轮次与统计投影（`SessionView`）。`buildSessionView` 负责构建，事件过滤、选中与焦点在 Web 端分别维护。
 
@@ -59,6 +65,12 @@
 **子代理目标解析（Subagent Target Resolution）**：子代理引用可以指向可运行的子会话或仅供阅读的转录镜像。优先尝试 `<parent-session-dir>/<runId>/run-0/session.jsonl`，再检查已记录的产物路径；仅真正的 Pi Session 才允许作为会话打开。
 
 **操作错误（Action Error）**：一次动作失败（例如子代理产物不存在）时显示在时间轴上方的可关闭提示；不替换或清空当前已打开的会话。
+
+## 窗格布局（Pane Layout）
+
+**窗格布局（Pane Layout）**：桌面端 `.workspace` 的三栏网格，展开时轨道为 `sidebar | divider | timeline | divider | inspector`；宽度状态持久化在 `localStorage` 的 `sv.paneLayout`（`{ mode, sidebarCollapsed?, sidebarW?, inspectorW? }`）。`mode: default` 不写内联样式，由样式表（含响应式断点）接管；`equal`/`custom` 写内联 `grid-template-columns`，时间轴始终以 `minmax` 吸收剩余宽度。几何运算集中在纯函数模块 `src/web/pane-layout.ts`。
+
+**侧栏折叠（Sidebar Collapse）**：头部切换按钮控制的持久化布尔标记 `sidebarCollapsed`，仅作用于桌面端。折叠时侧栏与其分隔条轨道从网格移除，时间轴与详情面板均分剩余宽度；展开时侧栏回到存储/默认宽度并还原折叠前的排布。全新 `localStorage`（或存储损坏）的初始布局为侧栏折叠加两栏均分；旧存储值（无标记）按展开解析。≤1024px 紧凑屏不受影响，会话列表仍走抽屉。
 
 ## 当前验证约束（Verification Gates）
 

@@ -4,21 +4,28 @@
  * 纯函数模块：不接触 DOM / localStorage，全部输入输出都是数字与字符串，
  * 便于单元测试。DOM 测量与持久化 IO 在 App.tsx 中完成，再把数值交给这里。
  *
- * 网格轨道模型：`.workspace` 在桌面端使用
+ * 网格轨道模型：`.workspace` 在桌面端展开时使用
  * `sidebar | divider | timeline | divider | inspector` 五列轨道；
  * 分隔条轨道宽度恒为 `PANE_DIVIDER_WIDTH`，时间轴通过
  * `minmax(PANE_MIN_WIDTHS.timeline, 1fr)` 吸收剩余宽度。
+ * 侧栏折叠（`sidebarCollapsed`）时侧栏与其分隔条轨道消失，
+ * 剩余 `timeline | divider | inspector` 三列轨道。
  */
 
 export type PaneLayoutMode = 'default' | 'equal' | 'custom'
 
 export interface PaneLayoutState {
   mode: PaneLayoutMode
+  /** 桌面端侧栏折叠标记；缺省（false）为展开。折叠期间宽度值休眠保留，展开后恢复。 */
+  sidebarCollapsed?: boolean
   /** 侧栏宽度（px）；缺省时使用 PANE_DEFAULT_WIDTHS.sidebar。 */
   sidebarW?: number
   /** 详情面板宽度（px）；缺省时使用 PANE_DEFAULT_WIDTHS.inspector。 */
   inspectorW?: number
 }
+
+/** 全新 localStorage（或存储损坏）时的初始布局：侧栏折叠，时间轴与详情面板均分剩余宽度。 */
+export const PANE_INITIAL_LAYOUT: PaneLayoutState = { mode: 'default', sidebarCollapsed: true }
 
 /** localStorage 键：持久化 { mode, sidebarW?, inspectorW? }。 */
 export const PANE_STORAGE_KEY = 'sv.paneLayout'
@@ -46,22 +53,22 @@ function clampWidth(width: number, min: number, max: number): number {
   return Math.min(Math.max(Math.round(width), min), Math.max(min, max))
 }
 
-/** 可见窗格数量（桌面端：详情面板始终渲染）。 */
-export function visiblePaneCount(inspectorVisible: boolean): number {
-  return inspectorVisible ? 3 : 2
+/** 可见窗格数量（时间轴恒可见；桌面端详情面板始终渲染）。 */
+export function visiblePaneCount(sidebarVisible: boolean, inspectorVisible: boolean): number {
+  return (sidebarVisible ? 1 : 0) + (inspectorVisible ? 1 : 0) + 1
 }
 
-/** 网格中分隔条轨道数量。 */
-export function dividerTrackCount(inspectorVisible: boolean): number {
-  return inspectorVisible ? 2 : 1
+/** 网格中分隔条轨道数量：每对相邻可见窗格之间一条。 */
+export function dividerTrackCount(sidebarVisible: boolean, inspectorVisible: boolean): number {
+  return visiblePaneCount(sidebarVisible, inspectorVisible) - 1
 }
 
 /**
  * 窗格可用的总宽度：容器宽度减去分隔条轨道。
  * 拖拽/预设的钳制范围都基于这个预算。
  */
-export function paneBudget(containerWidth: number, inspectorVisible: boolean): number {
-  const budget = containerWidth - dividerTrackCount(inspectorVisible) * PANE_DIVIDER_WIDTH
+export function paneBudget(containerWidth: number, sidebarVisible: boolean, inspectorVisible: boolean): number {
+  const budget = containerWidth - dividerTrackCount(sidebarVisible, inspectorVisible) * PANE_DIVIDER_WIDTH
   return Math.max(budget, 0)
 }
 
@@ -71,9 +78,9 @@ export function sidebarWidthRange(budget: number, inspectorVisible: boolean): { 
   return { min: PANE_MIN_WIDTHS.sidebar, max: Math.max(PANE_MIN_WIDTHS.sidebar, budget - reserved) }
 }
 
-/** 详情面板宽度合法区间 [min, max]；侧栏与时间轴保留各自最小值。 */
-export function inspectorWidthRange(budget: number): { min: number; max: number } {
-  const reserved = PANE_MIN_WIDTHS.sidebar + PANE_MIN_WIDTHS.timeline
+/** 详情面板宽度合法区间 [min, max]；侧栏（可见时）与时间轴保留各自最小值。 */
+export function inspectorWidthRange(budget: number, sidebarVisible: boolean): { min: number; max: number } {
+  const reserved = (sidebarVisible ? PANE_MIN_WIDTHS.sidebar : 0) + PANE_MIN_WIDTHS.timeline
   return { min: PANE_MIN_WIDTHS.inspector, max: Math.max(PANE_MIN_WIDTHS.inspector, budget - reserved) }
 }
 
@@ -87,14 +94,15 @@ export function resizePaneWidth(
   currentWidth: number,
   delta: number,
   containerWidth: number,
+  sidebarVisible: boolean,
   inspectorVisible: boolean,
 ): number {
-  const budget = paneBudget(containerWidth, inspectorVisible)
+  const budget = paneBudget(containerWidth, sidebarVisible, inspectorVisible)
   if (pane === 'sidebar') {
     const range = sidebarWidthRange(budget, inspectorVisible)
     return clampWidth(currentWidth + delta, range.min, range.max)
   }
-  const range = inspectorWidthRange(budget)
+  const range = inspectorWidthRange(budget, sidebarVisible)
   return clampWidth(currentWidth - delta, range.min, range.max)
 }
 
@@ -104,9 +112,10 @@ export function stepPaneWidth(
   currentWidth: number,
   direction: 1 | -1,
   containerWidth: number,
+  sidebarVisible: boolean,
   inspectorVisible: boolean,
 ): number {
-  return resizePaneWidth(pane, currentWidth, direction * PANE_KEYBOARD_STEP, containerWidth, inspectorVisible)
+  return resizePaneWidth(pane, currentWidth, direction * PANE_KEYBOARD_STEP, containerWidth, sidebarVisible, inspectorVisible)
 }
 
 /** 某个边界的 Default 预设宽度（双击复位目标值）。 */
@@ -129,9 +138,16 @@ export function fitLayoutToContainer(
   sidebarW: number,
   inspectorW: number,
   containerWidth: number,
+  sidebarVisible: boolean,
   inspectorVisible: boolean,
 ): { sidebarW: number; inspectorW: number | null } {
-  const budget = paneBudget(containerWidth, inspectorVisible)
+  // 侧栏折叠时其宽度休眠（不参与网格），原样保留供展开恢复；只钳制详情面板。
+  if (!sidebarVisible) {
+    if (!inspectorVisible) return { sidebarW, inspectorW: null }
+    const collapsedRange = inspectorWidthRange(paneBudget(containerWidth, false, true), false)
+    return { sidebarW, inspectorW: clampWidth(inspectorW, collapsedRange.min, collapsedRange.max) }
+  }
+  const budget = paneBudget(containerWidth, true, inspectorVisible)
   if (!inspectorVisible) {
     let sidebar = Math.max(PANE_MIN_WIDTHS.sidebar, Math.round(sidebarW))
     const overflow = sidebar + PANE_MIN_WIDTHS.timeline - budget
@@ -162,14 +178,25 @@ export function fitLayoutToContainer(
 /**
  * Equal 预设：所有可见窗格均分预算宽度，时间轴吸收取整余量；
  * 均分结果低于时间轴最小值时，向最小值方向压缩其余窗格。
- * 返回侧栏与详情面板的宽度（详情面板不可见时为 null）。
+ * Equal 预设：所有可见窗格均分预算宽度，时间轴吸收取整余量；
+ * 均分结果低于时间轴最小值时，向最小值方向压缩其余窗格。
+ * 返回可见侧栏与详情面板的宽度（不可见时为 null）。
  */
 export function computeEqualWidths(
   containerWidth: number,
+  sidebarVisible: boolean,
   inspectorVisible: boolean,
-): { sidebarW: number; inspectorW: number | null } {
-  const budget = paneBudget(containerWidth, inspectorVisible)
-  const target = clampWidth(Math.floor(budget / visiblePaneCount(inspectorVisible)), 0, PANE_MAX_WIDTH)
+): { sidebarW: number | null; inspectorW: number | null } {
+  if (!sidebarVisible && !inspectorVisible) return { sidebarW: null, inspectorW: null }
+  const budget = paneBudget(containerWidth, sidebarVisible, inspectorVisible)
+  const target = clampWidth(Math.floor(budget / visiblePaneCount(sidebarVisible, inspectorVisible)), 0, PANE_MAX_WIDTH)
+  if (!sidebarVisible) {
+    // 折叠：时间轴与详情面板两栏均分，时间轴最小值不足时压缩详情面板。
+    let inspectorW = Math.max(target, PANE_MIN_WIDTHS.inspector)
+    const remaining = PANE_MIN_WIDTHS.timeline - (budget - inspectorW)
+    if (remaining > 0) inspectorW = Math.max(PANE_MIN_WIDTHS.inspector, inspectorW - remaining)
+    return { sidebarW: null, inspectorW }
+  }
   const sideMin = PANE_MIN_WIDTHS.sidebar
   const inspectorMin = PANE_MIN_WIDTHS.inspector
   let sidebarW = Math.max(target, sideMin)
@@ -194,16 +221,23 @@ export function computeEqualWidths(
 
 /**
  * 把布局状态编译为 `.workspace` 的内联 `grid-template-columns`。
- * Default 模式返回 null：不写内联样式，让样式表（含响应式断点）接管。
- * 轨道顺序：sidebar | divider | timeline | divider? | inspector?。
+ * Default 模式返回 null：不写内联样式，让样式表（含响应式断点与折叠规则）接管。
+ * 轨道顺序：展开 sidebar | divider | timeline | divider? | inspector?；
+ * 折叠 timeline | divider | inspector?。
  */
 export function buildGridTemplateColumns(
   state: PaneLayoutState,
+  sidebarVisible: boolean,
   inspectorVisible: boolean,
 ): string | null {
   if (state.mode === 'default') return null
-  const sidebarW = state.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar
   const timelineTrack = `minmax(${PANE_MIN_WIDTHS.timeline}px, 1fr)`
+  if (!sidebarVisible) {
+    if (!inspectorVisible) return timelineTrack
+    const inspectorW = state.inspectorW ?? PANE_DEFAULT_WIDTHS.inspector
+    return `${timelineTrack} ${PANE_DIVIDER_WIDTH}px ${inspectorW}px`
+  }
+  const sidebarW = state.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar
   if (!inspectorVisible) {
     return `${sidebarW}px ${PANE_DIVIDER_WIDTH}px ${timelineTrack}`
   }
@@ -216,10 +250,12 @@ export function buildGridTemplateColumns(
  * 默认值或缺省），折叠为 default，让 CSS（含响应式断点）接管。
  */
 export function normalizePaneLayout(state: PaneLayoutState): PaneLayoutState {
-  if (state.mode === 'default') return state
+  // 折叠标记与宽度无关，归一化时必须原样保留。
+  const flag = state.sidebarCollapsed ? { sidebarCollapsed: true as const } : {}
+  if (state.mode === 'default') return { mode: 'default', ...flag }
   const sidebarMatches = (state.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar) === PANE_DEFAULT_WIDTHS.sidebar
   const inspectorMatches = (state.inspectorW ?? PANE_DEFAULT_WIDTHS.inspector) === PANE_DEFAULT_WIDTHS.inspector
-  if (sidebarMatches && inspectorMatches) return { mode: 'default' }
+  if (sidebarMatches && inspectorMatches) return { mode: 'default', ...flag }
   return state
 }
 
@@ -243,8 +279,12 @@ export function parsePaneLayout(raw: unknown): PaneLayoutState | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const record = raw as Record<string, unknown>
   const mode = record.mode
+  const collapsed = record.sidebarCollapsed
+  // 折叠标记如果存在必须是布尔值，否则整个载荷视为损坏。
+  if (collapsed !== undefined && typeof collapsed !== 'boolean') return null
+  const flag = collapsed ? { sidebarCollapsed: true as const } : {}
   if (mode === 'default') {
-    return { mode: 'default' }
+    return { mode: 'default', ...flag }
   }
   if (mode !== 'equal' && mode !== 'custom') return null
   const sidebarW = isValidWidth(record.sidebarW, PANE_MIN_WIDTHS.sidebar)
@@ -254,12 +294,13 @@ export function parsePaneLayout(raw: unknown): PaneLayoutState | null {
     ? Math.round(record.inspectorW as number)
     : undefined
   if (sidebarW === undefined && inspectorW === undefined) return null
-  return { mode, ...(sidebarW !== undefined ? { sidebarW } : {}), ...(inspectorW !== undefined ? { inspectorW } : {}) }
+  return { mode, ...flag, ...(sidebarW !== undefined ? { sidebarW } : {}), ...(inspectorW !== undefined ? { inspectorW } : {}) }
 }
 
-/** 序列化用于 localStorage；缺省宽度不写入。 */
+/** 序列化用于 localStorage；缺省宽度与 false 折叠标记不写入。 */
 export function serializePaneLayout(state: PaneLayoutState): string {
   const payload: Record<string, unknown> = { mode: state.mode }
+  if (state.sidebarCollapsed) payload.sidebarCollapsed = true
   if (state.sidebarW !== undefined) payload.sidebarW = state.sidebarW
   if (state.inspectorW !== undefined) payload.inspectorW = state.inspectorW
   return JSON.stringify(payload)

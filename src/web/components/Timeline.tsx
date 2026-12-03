@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Bot, Boxes, Brain, CheckCheck, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleUserRound, Cog, CornerDownRight, EyeOff, ScrollText, Search, Square, Wrench, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Bot, Boxes, Brain, CheckCheck, CheckCircle2, ChevronDown, CircleUserRound, Cog, CornerDownRight, EyeOff, ScrollText, Search, Square, Wrench, XCircle } from 'lucide-react'
 import { GroupedVirtuoso, type GroupedVirtuosoHandle, type GroupProps } from 'react-virtuoso'
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { buildCausalLayout, causalLaneX, type CausalEventLayout } from '../../core/causal-layout'
@@ -326,24 +326,6 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
   onOpenSubagent,
 }, ref) {
   const { t, localizeTitle } = useI18n()
-  const filterScrollerRef = useRef<HTMLDivElement>(null)
-  const [filterScroll, setFilterScroll] = useState({ left: false, right: false })
-  const updateFilterScroll = useCallback(() => {
-    const scroller = filterScrollerRef.current
-    if (!scroller) return
-    const left = scroller.scrollLeft > 2
-    const right = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 2
-    setFilterScroll((previous) => previous.left === left && previous.right === right ? previous : { left, right })
-  }, [])
-  useLayoutEffect(() => {
-    const scroller = filterScrollerRef.current
-    if (!scroller) return
-    const observer = new ResizeObserver(updateFilterScroll)
-    observer.observe(scroller)
-    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild)
-    updateFilterScroll()
-    return () => observer.disconnect()
-  }, [updateFilterScroll, t])
   const causalLayout = useMemo(() => buildCausalLayout(allEvents), [allEvents])
   const selectedEvent = useMemo(
     () => allEvents.find((event) => event.id === selectedEventId),
@@ -416,12 +398,17 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
     return groupCallIds
   }, [highlightedCallId, allEvents, causalLayout])
 
-  const visibleEventCount = useMemo(() => turns.reduce((count, turn) => count + turn.events.length, 0), [turns])
+  // 时间轴按最新在上展示：轮次与轮内事件均倒序渲染。
+  const displayTurns = useMemo(
+    () => turns.map((turn) => ({ ...turn, events: [...turn.events].reverse() })).reverse(),
+    [turns],
+  )
+  const visibleEventCount = useMemo(() => displayTurns.reduce((count, turn) => count + turn.events.length, 0), [displayTurns])
   const allSelected = allEventKinds.length > 0 && allEventKinds.every((kind) => enabledKinds.has(kind))
 
   const llmOutputBoundaries = useMemo(() => {
     const boundaries = new Map<string, LlmOutputBoundary>()
-    for (const turn of turns) {
+    for (const turn of displayTurns) {
       for (const group of groupLlmOutputEvents(turn.events)) {
         if (!group.isLlmOutput) continue
         group.events.forEach((event, index) => {
@@ -434,14 +421,14 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
       }
     }
     return boundaries
-  }, [turns])
+  }, [displayTurns])
 
-  const timelineItems = useMemo<TimelineItem[]>(() => turns.flatMap((turn) => turn.events.map((event) => ({
+  const timelineItems = useMemo<TimelineItem[]>(() => displayTurns.flatMap((turn) => turn.events.map((event) => ({
     event,
     turnId: turn.id,
     llmOutputBoundary: llmOutputBoundaries.get(event.id),
-  }))), [llmOutputBoundaries, turns])
-  const groupCounts = useMemo(() => turns.map((turn) => turn.events.length), [turns])
+  }))), [llmOutputBoundaries, displayTurns])
+  const groupCounts = useMemo(() => displayTurns.map((turn) => turn.events.length), [displayTurns])
   const timelineItemKey = useCallback((index: number) => timelineItems[index]?.event.id ?? index, [timelineItems])
   const eventIndexById = useMemo(() => new Map(timelineItems.map(({ event }, index) => [event.id, index])), [timelineItems])
   const clockLabels = useMemo(
@@ -703,31 +690,18 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
       <div className="visually-hidden" id="timeline-keyboard-help">{t.timeline.keyboardInstructions}</div>
       <div className="filter-bar">
         <span className="filter-label">{t.timeline.filterLabel}</span>
-        <div ref={filterScrollerRef} className="filter-scroller" role="group" aria-label={t.timeline.filterLabel} tabIndex={0} onScroll={updateFilterScroll}>
-          <div className="filter-options">
-            {allEventKinds.map((kind) => {
-              const FilterIcon = kindMeta[kind].icon
-              return (
-                <label key={kind} style={{ '--filter-color': kindMeta[kind].color } as React.CSSProperties}>
-                  <input type="checkbox" checked={enabledKinds.has(kind)} onChange={() => onToggleKind(kind)} />
-                  <FilterIcon className="filter-kind-icon" size={13} />
-                  {t.timeline.kinds[kind]}
-                </label>
-              )
-            })}
-          </div>
+        <div className="filter-options" role="group" aria-label={t.timeline.filterLabel}>
+          {allEventKinds.map((kind) => {
+            const FilterIcon = kindMeta[kind].icon
+            return (
+              <label key={kind} style={{ '--filter-color': kindMeta[kind].color } as React.CSSProperties}>
+                <input type="checkbox" checked={enabledKinds.has(kind)} onChange={() => onToggleKind(kind)} />
+                <FilterIcon className="filter-kind-icon" size={13} />
+                {t.timeline.kinds[kind]}
+              </label>
+            )
+          })}
         </div>
-        {(filterScroll.right || filterScroll.left) && (
-          <button
-            type="button"
-            className="filter-scroll-step"
-            aria-label={filterScroll.right ? t.timeline.moreFilters : t.timeline.previousFilters}
-            title={filterScroll.right ? t.timeline.moreFilters : t.timeline.previousFilters}
-            onClick={() => filterScrollerRef.current?.scrollBy({ left: filterScroll.right ? 220 : -220, behavior: 'smooth' })}
-          >
-            {filterScroll.right ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronLeft size={16} aria-hidden="true" />}
-          </button>
-        )}
         <button
           type="button"
           className={`filter-select-all${allSelected ? ' is-all-selected' : ''}`}
@@ -787,7 +761,7 @@ export const Timeline = forwardRef<TimelineHandle, TimelineProps>(function Timel
           scrollerRef={setScrollContainer}
           computeItemKey={timelineItemKey}
           groupContent={(groupIndex) => {
-            const turn = turns[groupIndex]
+            const turn = displayTurns[groupIndex]
             return (
               <header role="row">
                 <span role="gridcell">{localizeTitle(turn.label)}</span>

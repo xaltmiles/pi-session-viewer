@@ -40,6 +40,9 @@ test('copies the full JSONL path from the session header', async ({ page }) => {
   })
 
   await page.goto('/#token=dev-token')
+  // 全新 localStorage 默认折叠侧栏：展开后才能断言列表内元素。
+  await page.locator('.sidebar-toggle-button').click()
+  await expect(page.locator('.session-sidebar')).toBeVisible()
   const header = page.locator('.header-session:not(.header-session--breadcrumbs)')
   const copyButton = page.getByRole('button', { name: 'Copy session path' })
   await expect(copyButton).toBeEnabled()
@@ -137,6 +140,8 @@ test('opens a single subagent directly without showing a chooser', async ({ page
 
   await page.goto('/#token=dev-token&cwd=/work/demo')
   await expect(page.locator('.header-session strong')).toHaveText('Open one child session')
+  // tool-call 不在新默认事件集合中，先勾选再找子代理标签。
+  await page.getByLabel('Tool Call', { exact: true }).check()
   const invocationRow = page.locator('.event-row[data-event-id="single-assistant:tool:0"]')
   const resultRow = page.locator('.event-row[data-event-id="single-result:result"]')
   const opener = invocationRow.locator('.event-subagent-tag')
@@ -249,6 +254,8 @@ test('opens workflow children from the invoking subagent call', async ({ page })
   })
 
   await page.goto('/#token=dev-token&cwd=/work/demo')
+  // tool-call 不在新默认事件集合中，先勾选再找子代理标签。
+  await page.getByLabel('Tool Call', { exact: true }).check()
   const invocationRow = page.locator('.event-row[data-event-id="workflow-assistant:tool:0"]')
   const resultRow = page.locator('.event-row[data-event-id="workflow-result:result"]')
   const opener = invocationRow.locator('.event-subagent-tag')
@@ -283,18 +290,18 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   expect(faviconResponse.status()).toBe(200)
   expect(faviconResponse.headers()['content-type']).toContain('image/svg+xml')
   await expect(page.getByText('工具配对演示', { exact: true }).first()).toBeVisible()
-  // Pi's `system` bookkeeping entries (model switch, session info, context edit,
-  // usage) are filtered out when the viewer opens.
+  // 新默认事件类型只含 system-prompt、user、assistant：Pi 的 `system` 簿记、
+  // Thinking、工具定义与工具行在打开时全部隐藏。
   const systemFilter = page.getByLabel('System', { exact: true })
   await expect(systemFilter).not.toBeChecked()
-  await expect(page.locator('.event-row')).toHaveCount(10)
+  await expect(page.locator('.event-row')).toHaveCount(4)
   const llmOutputStarts = page.locator('.event-row.llm-output-group-start')
   await expect(llmOutputStarts).toHaveCount(2)
   const firstGroupId = await llmOutputStarts.first().getAttribute('data-llm-output-group')
   const secondGroupId = await llmOutputStarts.nth(1).getAttribute('data-llm-output-group')
   const firstLlmOutput = page.locator(`.event-row[data-llm-output-group="${firstGroupId}"]`)
   const secondLlmOutput = page.locator(`.event-row[data-llm-output-group="${secondGroupId}"]`)
-  await expect(firstLlmOutput).toHaveCount(4)
+  await expect(firstLlmOutput).toHaveCount(1)
   await expect(firstLlmOutput.locator('.event--tool-result')).toHaveCount(0)
   await expect(secondLlmOutput).toHaveCount(1)
   await expect(page.locator('.filter-kind-icon')).toHaveCount(8)
@@ -318,9 +325,9 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   // The omitted entry expands into four rows (thinking, text and two tool calls);
   // every one of them is marked, and no other row is.
   const markedRows = page.locator('.event-row').filter({ has: page.locator('.event-context-mark') })
-  await expect(markedRows).toHaveCount(4)
+  await expect(markedRows).toHaveCount(1)
   await expect(page.locator('.event-context-mark').first()).toContainText('Not in model context')
-  await expect(markedRows.filter({ hasText: 'Thinking' })).toHaveCount(1)
+  await expect(markedRows.filter({ hasText: '我先检查测试结果' })).toHaveCount(1)
   await expect(markedRows.filter({ hasText: '当前分支回复' })).toHaveCount(0)
   // Turn header and branch bar report the context the model actually received.
   await expect(page.locator('.turn-context-note')).toHaveCount(1)
@@ -330,18 +337,19 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   await page.locator('#branch-select').selectOption({ label: '旧尝试' })
   await expect(page.locator('.event-context-mark')).toHaveCount(0)
   await page.locator('#branch-select').selectOption({ label: 'Current branch' })
-  await expect(page.locator('.event-context-mark')).toHaveCount(4)
+  // 新默认集合下，被排除条目仅 Assistant 行可见，因此只有 1 个标记。
+  await expect(page.locator('.event-context-mark')).toHaveCount(1)
 
 
   // Entry types Pi documents beyond messages: a context edit and a usage entry.
   // Both are `system` events, so the filter has to bring them back first.
   await systemFilter.check()
-  await expect(page.locator('.event-row')).toHaveCount(14)
+  await expect(page.locator('.event-row')).toHaveCount(8)
   const contextEditRow = page.locator('.event-row').filter({ hasText: 'Context Edit' })
   await expect(contextEditRow).toHaveCount(1)
   await contextEditRow.click()
-  await expect(page.locator('.content-view pre')).toContainText('Target: assistant')
-  await expect(page.locator('.content-view pre')).toContainText('omitted from model context')
+  await expect(page.locator('.content-view .markdown-render')).toContainText('Target: assistant')
+  await expect(page.locator('.content-view .markdown-render')).toContainText('omitted from model context')
   // The row labels its target by preview. The jump itself lives in the inspector,
   // because the row is a button and must not contain another control.
   await expect(contextEditRow.locator('.event-context-target')).toContainText('targets:')
@@ -358,18 +366,22 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   const usageRow = page.locator('.event-row').filter({ hasText: 'Usage: cache_warm' })
   await expect(usageRow).toHaveCount(1)
   await usageRow.click()
-  await expect(page.locator('.content-view pre')).toContainText('cacheRead=50000')
+  await expect(page.locator('.content-view .markdown-render')).toContainText('cacheRead=50000')
 
+  // 最新在上：轮内行按时间倒序，时间最早的 system-prompt 行位于轮末尾。
   const firstTurnEvents = page.locator('.event-row[data-turn-id="turn-1"]')
-  await expect(firstTurnEvents.first()).toHaveClass(/event--system-prompt/)
-  await expect(firstTurnEvents.first().locator('.event-char-count')).toContainText('chars')
-  await expect(firstTurnEvents.nth(1)).toHaveClass(/event--tool-definitions/)
-  await expect(firstTurnEvents.nth(1).locator('.event-summary')).toContainText('Mounted')
-  await expect(firstTurnEvents.nth(1).locator('.event-summary')).not.toContainText('chars')
-  await expect(firstTurnEvents.nth(2)).toHaveClass(/event--user/)
-  await expect(firstTurnEvents.nth(2).locator('.event-char-count')).toContainText('chars')
+  await expect(firstTurnEvents.first()).toHaveClass(/event--system/)
+  await expect(firstTurnEvents.nth(2)).toHaveClass(/event--assistant/)
+  await expect(firstTurnEvents.nth(4)).toHaveClass(/event--user/)
+  await expect(firstTurnEvents.nth(4).locator('.event-char-count')).toContainText('chars')
+  await expect(firstTurnEvents.last()).toHaveClass(/event--system-prompt/)
+  await expect(firstTurnEvents.last().locator('.event-char-count')).toContainText('chars')
 
-  await firstTurnEvents.nth(1).click()
+  // tool-definitions 不在新默认集合中，先勾选再检查挂载工具行。
+  await page.getByLabel('Tool Definitions', { exact: true }).check()
+  const toolDefinitionsRow = page.locator('.event-row[data-turn-id="turn-1"].event--tool-definitions')
+  await expect(toolDefinitionsRow).toHaveCount(1)
+  await toolDefinitionsRow.click()
   const inspector = page.locator('.inspector')
   await expect(page.getByRole('tab', { name: 'Content' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.tool-definitions-view details')).toHaveCount(1)
@@ -378,9 +390,9 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   await expect(page.locator('.tool-definitions-view .content-body-wrap.event--tool-definitions')).toBeVisible()
   await expect(page.locator('.tool-definitions-view pre')).toContainText('"command"')
 
-  await firstTurnEvents.first().click()
+  await page.locator('.event-row[data-turn-id="turn-1"].event--system-prompt').click()
   await expect(page.getByRole('tab', { name: 'Content' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.locator('.content-view pre')).toContainText('You are a coding assistant running inside pi')
+  await expect(page.locator('.content-view .markdown-render')).toContainText('You are a coding assistant running inside pi')
   await page.getByRole('tab', { name: 'Overview' }).click()
   await expect(inspector).toContainText('Relative Gap')
   await expect(inspector).not.toContainText('Duration')
@@ -432,6 +444,7 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   await expect(page.getByRole('tab', { name: 'Tool Definitions' })).toHaveCount(0)
 
   const testCall = page.locator('.event--tool-call').filter({ hasText: 'npm test' })
+  await page.getByLabel('Tool Call', { exact: true }).check()
   await testCall.click()
 
   const rowsAlignment = await page.evaluate(() => {
@@ -561,13 +574,17 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   expect(Math.abs(laneGeometry.second.start - laneGeometry.second.end)).toBeLessThanOrEqual(1)
   expect(Math.abs(laneGeometry.first.start - laneGeometry.second.start)).toBeGreaterThanOrEqual(6)
 
+  // Thinking 默认不勾选：勾选后出现唯一的 Thinking 行，再取消隐藏。
   const thinkingFilter = page.getByLabel('Thinking', { exact: true })
-  await thinkingFilter.uncheck()
-  await expect(page.locator('.event--thinking')).toHaveCount(0)
+  await expect(thinkingFilter).not.toBeChecked()
   await thinkingFilter.check()
   await expect(page.locator('.event--thinking')).toHaveCount(1)
+  await thinkingFilter.uncheck()
+  await expect(page.locator('.event--thinking')).toHaveCount(0)
 
   const toggleAllButton = page.locator('.filter-select-all')
+  await page.getByLabel('Tool Result', { exact: true }).check()
+  await thinkingFilter.check()
   await expect(toggleAllButton).toHaveText('Clear')
 
   await toggleAllButton.click()
@@ -624,6 +641,10 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   await expect(actionError).toHaveCount(0)
   await expect(page.locator('.event-row')).toHaveCount(rowsBeforeChildNavigation)
 
+  // 全新 localStorage 默认折叠侧栏：展开后校验三栏几何。
+  await page.locator('.sidebar-toggle-button').click()
+  await expect(page.locator('.session-sidebar')).toBeVisible()
+
   const columns = await page.locator('.session-sidebar, .main-stage, .inspector').evaluateAll((elements) => elements.map((element) => {
     const box = element.getBoundingClientRect()
     return { left: box.left, right: box.right }
@@ -645,6 +666,39 @@ test('browses a Pi session end to end on desktop and narrow screens', async ({ p
   const expectedProbes = browserErrors.filter((entry) => /404 \(Not Found\) @ http:\/\/[^ ]+\/api\/resolve\?/.test(entry))
   expect(expectedProbes).toHaveLength(1)
   expect(browserErrors.filter((entry) => !expectedProbes.includes(entry))).toEqual([])
+})
+
+test('renders event content as sanitized markdown with a plain-text fallback toggle', async ({ page }) => {
+  await page.goto('/#token=dev-token')
+  await expect(page.locator('.warning-strip')).toContainText('1 parse warning')
+
+  // 默认勾选：内容以净化后的 markdown 呈现，未知 XML 标签不会成为元素。
+  await page.locator('.event-row.event--system-prompt').first().click()
+  const markdown = page.locator('.content-view .markdown-render')
+  const toggle = page.getByRole('checkbox', { name: 'Render markdown' })
+  await expect(toggle).toBeChecked()
+  await expect(page.locator('.content-view pre')).toHaveCount(0)
+  await expect(markdown).toContainText('You are a coding assistant running inside pi')
+  expect(await markdown.evaluate((el) => el.querySelectorAll('tools, script, iframe').length)).toBe(0)
+
+  // markdown 路径没有搜索高亮；高亮仅存在于纯文本路径。
+  await page.getByPlaceholder(/Search events/).fill('coding')
+  await expect(markdown).toContainText('coding')
+  await expect(page.locator('.content-view .sv-search-hit')).toHaveCount(0)
+
+  // 关闭渲染：回到 <pre> 纯文本，保留原始文本与搜索高亮。
+  await toggle.uncheck()
+  const plain = page.locator('.content-view pre')
+  await expect(plain).toContainText('<tools>')
+  await expect(plain.locator('.sv-search-hit').first()).toContainText('coding')
+
+  // 开关是 Inspector 级状态：切换事件后保持。
+  await page.getByPlaceholder(/Search events/).fill('')
+  await page.locator('.event-row.event--assistant').first().click()
+  await expect(page.locator('.content-view pre')).toHaveCount(1)
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await expect(page.locator('.content-view .markdown-render')).toHaveCount(1)
 })
 
 test('switches language to Chinese via header toggle and persists preference', async ({ page }) => {

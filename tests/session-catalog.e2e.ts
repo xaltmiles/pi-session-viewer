@@ -85,6 +85,9 @@ test('virtualizes the 400-session catalog across scope, filtering, selection, an
   })
 
   await page.goto('/#token=dev-token')
+  // 全新 localStorage 默认折叠侧栏：先展开才能看到范围切换标签与会话列表。
+  await page.locator('.sidebar-toggle-button').click()
+  await expect(page.locator('.sidebar-layer')).toBeVisible()
 
   const sessionList = page.locator('.session-list')
   await expect(page.getByRole('tab', { name: 'Current Project (100)' })).toHaveAttribute('aria-selected', 'true')

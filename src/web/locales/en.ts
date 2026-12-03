@@ -45,6 +45,8 @@ export const en = {
     layoutEqual: 'Equal',
     layoutDefaultTitle: 'Layout: default pane widths',
     layoutEqualTitle: 'Layout: equal pane widths',
+    collapseSidebar: 'Collapse session list',
+    expandSidebar: 'Expand session list',
     sidebarDividerLabel: 'Resize sessions pane. Drag, or press Left and Right arrow keys; double-click resets.',
     inspectorDividerLabel: 'Resize details pane. Drag, or press Left and Right arrow keys; double-click resets.',
   },
@@ -75,8 +77,6 @@ export const en = {
   timeline: {
     ariaLabel: 'Session timeline',
     filterLabel: 'Event filter',
-    moreFilters: 'Show more event filters',
-    previousFilters: 'Show previous event filters',
     selectAllTitle: 'Select all event types',
     deselectAllTitle: 'Deselect all event types',
     selectAll: 'Select All',
@@ -199,6 +199,7 @@ export const en = {
     views: {
       noContent: 'This event has no text content.',
       noRaw: 'No raw data',
+      renderMarkdown: 'Render markdown',
     },
     toolProvenance: {
       builtin: 'Built-in',

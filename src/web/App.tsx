@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, Bot, Clock3, Columns3, Copy, FolderOpen, LayoutPanelTop, Menu, PanelRightOpen, RefreshCw, Rows3, Search, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, Bot, Clock3, Columns3, Copy, FolderOpen, LayoutPanelTop, Menu, PanelLeftClose, PanelLeftOpen, PanelRightOpen, RefreshCw, Rows3, Search, X } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -19,6 +19,7 @@ import {
   inspectorWidthRange,
   normalizePaneLayout,
   PANE_DEFAULT_WIDTHS,
+  PANE_INITIAL_LAYOUT,
   PANE_MAX_WIDTH,
   PANE_MIN_WIDTHS,
   PANE_STORAGE_KEY,
@@ -28,6 +29,7 @@ import {
   serializePaneLayout,
   sidebarWidthRange,
   stepPaneWidth,
+  type PaneLayoutMode,
   type PaneLayoutState,
   type ResizablePane,
 } from './pane-layout'
@@ -64,10 +66,10 @@ function isCompactScreen() {
 function readStoredPaneLayout(): PaneLayoutState {
   try {
     const raw = localStorage.getItem(PANE_STORAGE_KEY)
-    if (!raw) return { mode: 'default' }
-    return parsePaneLayout(raw) ?? { mode: 'default' }
+    if (!raw) return PANE_INITIAL_LAYOUT
+    return parsePaneLayout(raw) ?? PANE_INITIAL_LAYOUT
   } catch {
-    return { mode: 'default' }
+    return PANE_INITIAL_LAYOUT
   }
 }
 
@@ -99,6 +101,12 @@ interface PaneDragSession {
   inspectorW: number
   frame: number | null
   moved: boolean
+}
+
+/** 折叠前的排布快照：展开时恢复（不持久化，重载后回退到当前存储宽度）。 */
+interface SidebarExpandStash {
+  mode: PaneLayoutMode
+  inspectorW?: number
 }
 
 interface PaneDividerProps {
@@ -201,9 +209,12 @@ function App() {
   const drawerReturnFocusRef = useRef<HTMLElement | null>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const paneDragRef = useRef<PaneDragSession | null>(null)
+  const expandStashRef = useRef<SidebarExpandStash | null>(null)
   const [paneLayout, setPaneLayout] = useState<PaneLayoutState>(readStoredPaneLayout)
   const paneLayoutRef = useRef(paneLayout)
   const [workspaceWidth, setWorkspaceWidth] = useState<number | null>(null)
+  const sidebarCollapsed = paneLayout.sidebarCollapsed === true
+  const sidebarVisible = !compactScreen && !sidebarCollapsed
 
   useEffect(() => {
     paneLayoutRef.current = paneLayout
@@ -211,14 +222,14 @@ function App() {
   }, [paneLayout])
 
   // custom/equal 布局写内联 grid-template-columns；default 移除内联样式，
-  // 让样式表（含响应式断点）接管。紧凑模式下始终移除，避免内联样式压过抽屉布局。
+  // 让样式表（含响应式断点与折叠规则）接管。紧凑模式下始终移除，避免内联样式压过抽屉布局。
   useEffect(() => {
     const element = workspaceRef.current
     if (!element) return
-    const columns = compactScreen ? null : buildGridTemplateColumns(paneLayout, true)
+    const columns = compactScreen ? null : buildGridTemplateColumns(paneLayout, sidebarVisible, true)
     if (columns === null) element.style.removeProperty('grid-template-columns')
     else element.style.setProperty('grid-template-columns', columns)
-  }, [paneLayout, compactScreen])
+  }, [paneLayout, compactScreen, sidebarVisible])
 
   // 拖拽中切到紧凑屏：分隔条随即卸载，丢弃会话并还原光标/选中态。
   useEffect(() => {
@@ -248,10 +259,16 @@ function App() {
         state.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar,
         state.inspectorW ?? PANE_DEFAULT_WIDTHS.inspector,
         containerWidth,
+        state.sidebarCollapsed !== true,
         true,
       )
-      const next = normalizePaneLayout({ mode: state.mode, sidebarW: fitted.sidebarW, inspectorW: fitted.inspectorW ?? undefined })
-      setPaneLayout((prev) => (prev.mode === next.mode && prev.sidebarW === next.sidebarW && prev.inspectorW === next.inspectorW ? prev : next))
+      const next = normalizePaneLayout({
+        mode: state.mode,
+        sidebarCollapsed: state.sidebarCollapsed,
+        sidebarW: fitted.sidebarW,
+        inspectorW: fitted.inspectorW ?? undefined,
+      })
+      setPaneLayout((prev) => (prev.mode === next.mode && prev.sidebarW === next.sidebarW && prev.inspectorW === next.inspectorW && prev.sidebarCollapsed === next.sidebarCollapsed ? prev : next))
     }
     sync()
     const observer = new ResizeObserver(sync)
@@ -293,10 +310,10 @@ function App() {
       session.frame = null
       if (paneDragRef.current !== session) return // 拖拽已被取消（如切到紧凑模式）
       const containerWidth = element.getBoundingClientRect().width
-      const width = resizePaneWidth(session.pane, session.startWidth, session.clientX - session.startPointerX, containerWidth, true)
+      const width = resizePaneWidth(session.pane, session.startWidth, session.clientX - session.startPointerX, containerWidth, session.pane === 'sidebar' || paneLayoutRef.current.sidebarCollapsed !== true, true)
       if (session.pane === 'sidebar') session.sidebarW = width
       else session.inspectorW = width
-      const columns = buildGridTemplateColumns({ mode: 'custom', sidebarW: session.sidebarW, inspectorW: session.inspectorW }, true)
+      const columns = buildGridTemplateColumns({ mode: 'custom', sidebarW: session.sidebarW, inspectorW: session.inspectorW }, session.pane === 'sidebar' || paneLayoutRef.current.sidebarCollapsed !== true, true)
       if (columns) element.style.setProperty('grid-template-columns', columns)
     })
   }, [])
@@ -315,16 +332,20 @@ function App() {
     }
     const element = workspaceRef.current
     if (!element) return
+    // 折叠期间侧栏宽度休眠：提交时保留原值，只更新详情面板宽度。
+    const collapsed = paneLayoutRef.current.sidebarCollapsed === true
     // 以松手时的 clientX 重新推导最终宽度（而非最近一次合并帧），保证松手点 == 提交布局。
     const containerWidth = element.getBoundingClientRect().width
     const delta = session.clientX - session.startPointerX
-    const sidebarW = session.pane === 'sidebar'
-      ? resizePaneWidth('sidebar', session.startWidth, delta, containerWidth, true)
-      : session.sidebarW
+    const sidebarW = collapsed
+      ? paneLayoutRef.current.sidebarW
+      : session.pane === 'sidebar'
+        ? resizePaneWidth('sidebar', session.startWidth, delta, containerWidth, true, true)
+        : session.sidebarW
     const inspectorW = session.pane === 'inspector'
-      ? resizePaneWidth('inspector', session.startWidth, delta, containerWidth, true)
+      ? resizePaneWidth('inspector', session.startWidth, delta, containerWidth, !collapsed, true)
       : session.inspectorW
-    setPaneLayout(normalizePaneLayout({ mode: 'custom', sidebarW, inspectorW }))
+    setPaneLayout(normalizePaneLayout({ mode: 'custom', sidebarCollapsed: paneLayoutRef.current.sidebarCollapsed, sidebarW, inspectorW }))
   }, [])
 
   const handleDividerKeyDown = useCallback((pane: ResizablePane, event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -333,9 +354,12 @@ function App() {
     const element = workspaceRef.current
     if (!element) return
     const containerWidth = element.getBoundingClientRect().width
+    const collapsed = paneLayoutRef.current.sidebarCollapsed === true
     let nextWidth: number
     if (event.key === 'Home' || event.key === 'End') {
-      const range = pane === 'sidebar' ? sidebarWidthRange(paneBudget(containerWidth, true), true) : inspectorWidthRange(paneBudget(containerWidth, true))
+      const range = pane === 'sidebar'
+        ? sidebarWidthRange(paneBudget(containerWidth, true, true), true)
+        : inspectorWidthRange(paneBudget(containerWidth, !collapsed, true), !collapsed)
       nextWidth = event.key === 'Home' ? range.min : range.max
     } else {
       const committed = paneLayoutRef.current
@@ -346,12 +370,13 @@ function App() {
       const currentWidth = measured ? (pane === 'sidebar' ? measured.sidebarW : measured.inspectorW) : fallbackWidth
       // ArrowRight / ArrowLeft 均指分隔条移动方向：sidebar 右移变宽，inspector 右移变窄。
       const direction = event.key === 'ArrowRight' ? 1 : -1
-      nextWidth = stepPaneWidth(pane, currentWidth, direction, containerWidth, true)
+      nextWidth = stepPaneWidth(pane, currentWidth, direction, containerWidth, !collapsed, true)
     }
     event.preventDefault()
     const prev = paneLayoutRef.current
     setPaneLayout(normalizePaneLayout({
       mode: 'custom',
+      sidebarCollapsed: prev.sidebarCollapsed,
       sidebarW: pane === 'sidebar' ? nextWidth : prev.sidebarW,
       inspectorW: pane === 'inspector' ? nextWidth : prev.inspectorW,
     }))
@@ -361,6 +386,7 @@ function App() {
     if (compactScreen) return
     setPaneLayout((prev) => normalizePaneLayout({
       mode: 'custom',
+      sidebarCollapsed: prev.sidebarCollapsed,
       sidebarW: pane === 'sidebar' ? PANE_DEFAULT_WIDTHS.sidebar : prev.sidebarW,
       inspectorW: pane === 'inspector' ? PANE_DEFAULT_WIDTHS.inspector : prev.inspectorW,
     }))
@@ -368,26 +394,68 @@ function App() {
 
   const applyDefaultPreset = useCallback(() => {
     if (compactScreen) return
-    setPaneLayout({ mode: 'default' })
+    // Default 只复位宽度；折叠标记保持不变，且清除折叠前排布快照。
+    expandStashRef.current = null
+    setPaneLayout((prev) => ({ mode: 'default', sidebarCollapsed: prev.sidebarCollapsed }))
   }, [compactScreen])
 
   const applyEqualPreset = useCallback(() => {
     if (compactScreen) return
     const element = workspaceRef.current
     if (!element) return
-    const widths = computeEqualWidths(element.getBoundingClientRect().width, true)
-    setPaneLayout(normalizePaneLayout({
+    const collapsed = paneLayoutRef.current.sidebarCollapsed === true
+    const widths = computeEqualWidths(element.getBoundingClientRect().width, !collapsed, true)
+    setPaneLayout((prev) => normalizePaneLayout({
       mode: 'equal',
-      sidebarW: widths.sidebarW,
+      sidebarCollapsed: prev.sidebarCollapsed,
+      sidebarW: widths.sidebarW ?? prev.sidebarW,
       inspectorW: widths.inspectorW ?? undefined,
+    }))
+  }, [compactScreen])
+
+  // 折叠/展开侧栏（桌面端）。折叠时时间轴与详情面板重新均分剩余宽度，
+  // 并快照当前排布；展开时侧栏回到存储/默认宽度并还原快照排布。
+  const toggleSidebarCollapsed = useCallback(() => {
+    if (compactScreen) return
+    const element = workspaceRef.current
+    const prev = paneLayoutRef.current
+    if (!prev.sidebarCollapsed) {
+      // 始终记录折叠前的 mode/宽度（default 模式宽度为缺省，展开后由 normalize 丢弃）。
+      expandStashRef.current = { mode: prev.mode, inspectorW: prev.inspectorW }
+      const width = element?.getBoundingClientRect().width
+      const equal = width != null ? computeEqualWidths(width, false, true) : null
+      setPaneLayout({
+        mode: 'equal',
+        sidebarCollapsed: true,
+        sidebarW: prev.sidebarW,
+        inspectorW: equal?.inspectorW ?? prev.inspectorW,
+      })
+      return
+    }
+    const stash = expandStashRef.current
+    expandStashRef.current = null
+    const containerWidth = element?.getBoundingClientRect().width
+    const sidebarW = prev.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar
+    const inspectorW = stash?.inspectorW ?? prev.inspectorW ?? PANE_DEFAULT_WIDTHS.inspector
+    const fitted = containerWidth != null
+      ? fitLayoutToContainer(sidebarW, inspectorW, containerWidth, true, true)
+      : { sidebarW, inspectorW }
+    setPaneLayout(normalizePaneLayout({
+      mode: stash?.mode ?? prev.mode,
+      sidebarW: fitted.sidebarW,
+      inspectorW: fitted.inspectorW ?? undefined,
     }))
   }, [compactScreen])
 
   const effectiveSidebarW = paneLayout.sidebarW ?? PANE_DEFAULT_WIDTHS.sidebar
   const effectiveInspectorW = paneLayout.inspectorW ?? PANE_DEFAULT_WIDTHS.inspector
-  const workspaceBudget = workspaceWidth != null ? paneBudget(workspaceWidth, true) : null
+  const workspaceBudget = workspaceWidth != null ? paneBudget(workspaceWidth, sidebarVisible, true) : null
   const sidebarMaxWidth = workspaceBudget != null ? sidebarWidthRange(workspaceBudget, true).max : PANE_MAX_WIDTH
-  const inspectorMaxWidth = workspaceBudget != null ? inspectorWidthRange(workspaceBudget).max : PANE_MAX_WIDTH
+  const inspectorMaxWidth = workspaceBudget != null ? inspectorWidthRange(workspaceBudget, sidebarVisible).max : PANE_MAX_WIDTH
+  // Default 模式 + 折叠时宽度由样式表两栏均分决定，aria-valuenow 反映实际均分值。
+  const inspectorNow = paneLayout.mode === 'default' && sidebarCollapsed && workspaceWidth != null
+    ? computeEqualWidths(workspaceWidth, false, true).inspectorW ?? effectiveInspectorW
+    : effectiveInspectorW
 
   useEffect(() => {
     if (!compactScreen) {
@@ -625,6 +693,16 @@ function App() {
         )}
         <div className="header-actions">
           {loadedAt && <span className="loaded-at"><Clock3 size={14} />{t.header.loadedAt(formatDateTime(loadedAt))}</span>}
+          <button
+            type="button"
+            className="icon-button desktop-only sidebar-toggle-button"
+            onClick={toggleSidebarCollapsed}
+            aria-pressed={sidebarCollapsed}
+            title={sidebarCollapsed ? t.header.expandSidebar : t.header.collapseSidebar}
+            aria-label={sidebarCollapsed ? t.header.expandSidebar : t.header.collapseSidebar}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </button>
           <div className="layout-presets" role="group" aria-label={t.header.layoutPresetsLabel}>
             <button
               type="button"
@@ -676,34 +754,36 @@ function App() {
         </div>
       </header>
 
-      <div className="workspace" id="workspace" ref={workspaceRef}>
-        <div
-          className={`sidebar-layer${sidebarOpen ? ' is-open' : ''}`}
-          inert={compactScreen && !sidebarOpen}
-          role={activeDrawer === 'sidebar' ? 'dialog' : undefined}
-          aria-modal={activeDrawer === 'sidebar' ? true : undefined}
-          aria-label={activeDrawer === 'sidebar' ? t.sidebar.heading : undefined}
-          tabIndex={-1}
-        >
-          <SessionSidebar
-            projects={catalog.projects}
-            sessions={catalog.sessions}
-            selectedToken={selectedToken}
-            root={catalog.root}
-            loading={catalog.loading}
-            warnings={catalog.warnings}
-            currentCwd={catalog.currentCwd}
-            scopeMode={catalog.scopeMode}
-            selectedProjectCwd={catalog.selectedProjectCwd}
-            onScopeModeChange={(mode) => void controller.dispatch({ type: 'set-scope-mode', mode })}
-            onProjectFilterChange={(cwd) => void controller.dispatch({ type: 'set-project-filter', cwd })}
-            onSelect={openServerSession}
-            onImport={() => fileInput.current?.click()}
-            onClose={() => setSidebarOpen(false)}
-          />
-        </div>
+      <div className={`workspace${!compactScreen && sidebarCollapsed ? ' is-sidebar-collapsed' : ''}`} id="workspace" ref={workspaceRef}>
+        {(compactScreen || sidebarVisible) && (
+          <div
+            className={`sidebar-layer${sidebarOpen ? ' is-open' : ''}`}
+            inert={compactScreen && !sidebarOpen}
+            role={activeDrawer === 'sidebar' ? 'dialog' : undefined}
+            aria-modal={activeDrawer === 'sidebar' ? true : undefined}
+            aria-label={activeDrawer === 'sidebar' ? t.sidebar.heading : undefined}
+            tabIndex={-1}
+          >
+            <SessionSidebar
+              projects={catalog.projects}
+              sessions={catalog.sessions}
+              selectedToken={selectedToken}
+              root={catalog.root}
+              loading={catalog.loading}
+              warnings={catalog.warnings}
+              currentCwd={catalog.currentCwd}
+              scopeMode={catalog.scopeMode}
+              selectedProjectCwd={catalog.selectedProjectCwd}
+              onScopeModeChange={(mode) => void controller.dispatch({ type: 'set-scope-mode', mode })}
+              onProjectFilterChange={(cwd) => void controller.dispatch({ type: 'set-project-filter', cwd })}
+              onSelect={openServerSession}
+              onImport={() => fileInput.current?.click()}
+              onClose={() => setSidebarOpen(false)}
+            />
+          </div>
+        )}
 
-        {!compactScreen && (
+        {sidebarVisible && (
           <PaneDivider
             pane="sidebar"
             className="pane-divider--sidebar"
@@ -843,7 +923,7 @@ function App() {
             pane="inspector"
             className="pane-divider--inspector"
             label={t.header.inspectorDividerLabel}
-            valueNow={effectiveInspectorW}
+            valueNow={inspectorNow}
             valueMax={inspectorMaxWidth}
             onDragStart={beginPaneDrag}
             onDragMove={movePaneDrag}
